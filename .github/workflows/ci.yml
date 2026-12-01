@@ -4,9 +4,9 @@ name: CI
 # Update these triggers if/when the standard `development`/`main` branches are introduced.
 on:
   pull_request:
-    branches: [master]
+    branches: [main, development]
   push:
-    branches: [master]
+    branches: [main]
 
 jobs:
   build:
