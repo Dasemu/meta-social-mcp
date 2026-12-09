@@ -1,15 +1,11 @@
 name: CI
 
-# This repo currently only has a `master` branch (no `development`/`main` split yet).
-# Update these triggers if/when the standard `development`/`main` branches are introduced.
 on:
-  pull_request:
-    branches: [main, development]
   push:
-    branches: [main]
+  pull_request:
 
 jobs:
-  build:
+  ci:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,8 +17,7 @@ jobs:
 
       - run: npm ci
 
-      # No linter or test suite is configured in package.json yet; this is the quickest
-      # meaningful check available (catches syntax errors in every source file).
+      # No linter or test suite is configured in package.json: syntax check of every source file.
       - name: Syntax check
         run: |
           for f in $(find src -name '*.js'); do node --check "$f"; done
