@@ -15,7 +15,7 @@ transport).
 
 ## Architecture
 Entry point `src/index.js` wires an Express HTTP server to the MCP SDK (`@modelcontextprotocol/sdk`).
-Tools are defined in `src/tools.js` and call the Graph API through `src/graph.js`. `src/media.js`
+Tools are defined in `src/tools.js` (keyword-comment automation in `src/engagement.js`, state in `STATE_DIR`) and call the Graph API through `src/graph.js`. `src/media.js`
 handles local file uploads served back as public URLs for `publish_post`. See `README.md` for the
 full tool reference and `docs/` for anything longer-form.
 

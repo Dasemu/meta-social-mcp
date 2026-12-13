@@ -108,6 +108,13 @@ la acción recomendada.
 | `upload_media` | Deja un archivo en una URL pública de este servidor a partir de `sourceUrl` (descarga) o de `dataBase64`, para usarla en `publish_post`. | — (no llama a Graph API) | — |
 | `create_upload_url` | Devuelve una URL firmada para subir un archivo local con `PUT` (p. ej. `curl --data-binary`) sin pasar base64 por el contexto. | — | — |
 | `send_private_reply` | Envía un mensaje privado a quien dejó un comentario (1 por comentario, en 7 días). | `POST /{ig-id}/messages` · `POST /{page-id}/messages` con `recipient={comment_id}` | IG: `instagram_manage_comments`, `instagram_manage_messages` (o `instagram_business_manage_comments` con Instagram Login) · FB: `pages_messaging` |
+| `process_keyword_comments` | "Comenta PALABRA": DM automático (y respuesta pública opcional) a cada comentario con la palabra clave, sin repetir. | comentarios + `POST /{id}/messages` | igual que `send_private_reply` |
+| `publish_story` | Publica una historia de Instagram (imagen o vídeo). | `POST /{ig-id}/media` (`media_type=STORIES`) + `media_publish` | `instagram_content_publish` |
+| `list_scheduled_posts` | Posts programados pendientes de la Página. | `GET /{page-id}/scheduled_posts` | `pages_read_engagement` |
+| `delete_post` | Borra un post de FB (o cancela uno programado) o un comentario. | `DELETE /{id}` | `pages_manage_posts` / `instagram_manage_comments` |
+| `hide_comment` | Oculta o muestra un comentario. | `POST /{comment-id}` (`hide` / `is_hidden`) | `instagram_manage_comments` / `pages_manage_engagement` |
+| `list_conversations` / `get_conversation` | Bandeja de DMs de Instagram o Messenger. | `GET /{page-id}/conversations?platform=…` | `instagram_manage_messages` / `pages_messaging` |
+| `send_message` | Envía un DM a quien ya escribió (ventana de 24 h). | `POST /{page-id}/messages` con `recipient={id}` | igual que arriba |
 | `list_posts` | Lee el histórico de publicaciones propias (FB o IG). | `GET /{page-id}/posts` · `GET /{ig-id}/media` | `pages_read_engagement`, `pages_show_list`, `instagram_basic` |
 | `list_comments` | Lista comentarios de un post/media propio, o respuestas de un comentario. | `GET /{object-id}/comments` | `pages_read_engagement`, `pages_manage_engagement` (FB) · `instagram_basic`, `instagram_manage_comments` (IG) |
 | `get_comment` | Lee el detalle de un comentario por ID. | `GET /{comment-id}` | igual que `list_comments` |
@@ -118,6 +125,17 @@ la acción recomendada.
 Todos los permisos anteriores requieren, además, `business_management` si la app opera sobre
 activos gestionados desde Business Manager, y que la app haya pasado **App Review** de Meta para
 usarlos fuera del modo de desarrollo/testers.
+
+### "Comenta PALABRA" (`process_keyword_comments`)
+
+Pensada para ejecutarse cada pocos minutos desde una tarea programada. Guarda los comentarios ya
+atendidos en `STATE_DIR/handled-comments.json` (por defecto `./state`), así que nunca manda dos DMs
+por el mismo comentario. Coincide por palabra completa sin distinguir mayúsculas ni tildes, ignora los
+comentarios de la propia cuenta y los de más de 7 días, y para en seco si el token falla o falta un
+permiso (`stoppedEarly`). Un comentario que da error se reintenta hasta 3 veces.
+
+`publish_post` acepta `scheduledTime` para programar posts de **Facebook** (entre 10 min y 30 días);
+Instagram no permite programar por API.
 
 ### Carrusel (varias imágenes/videos en un post)
 

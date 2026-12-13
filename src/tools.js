@@ -15,7 +15,15 @@ import {
   getInstagramMediaInsights,
   getFacebookPageInsights,
   getInstagramAccountInsights,
+  publishInstagramStory,
+  listScheduledFacebookPosts,
+  deleteObject,
+  hideComment,
+  listConversations,
+  getConversationMessages,
+  sendDirectMessage,
 } from "./graph.js";
+import { processKeywordComments } from "./engagement.js";
 import { saveMedia, saveMediaFromUrl, createUploadSlot } from "./media.js";
 import { getAccount, listAccountConfigs, requirePageId, requireIgId } from "./accounts.js";
 
@@ -119,6 +127,13 @@ export function registerTools(server) {
           .describe(
             "Lista de 2 a 10 elementos para publicar un carrusel. Sustituye a imageUrl/videoUrl."
           ),
+        scheduledTime: z
+          .string()
+          .optional()
+          .describe(
+            "Solo Facebook: fecha ISO 8601 (con zona, p. ej. 2026-12-15T19:00:00+01:00) o Unix para programar " +
+              "el post en Facebook (entre 10 min y 30 dias). Instagram no permite programar por API."
+          ),
         instagram: z
           .object({
             collaborators: z
@@ -142,8 +157,11 @@ export function registerTools(server) {
           .optional(),
       },
     },
-    async ({ account, platform, message, imageUrl, videoUrl, linkUrl, media, instagram }) => {
+    async ({ account, platform, message, imageUrl, videoUrl, linkUrl, media, scheduledTime, instagram }) => {
       try {
+        if (scheduledTime && platform !== "facebook") {
+          throw new Error("scheduledTime solo funciona con platform=facebook: Instagram no admite programar por API");
+        }
         const acc = getAccount(account);
         const results = { account: acc.alias };
         if (platform === "facebook" || platform === "both") {
@@ -156,6 +174,7 @@ export function registerTools(server) {
               videoUrl,
               linkUrl,
               media,
+              scheduledTime,
             });
           } catch (err) {
             if (platform !== "both") throw err;
@@ -490,4 +509,194 @@ export function registerTools(server) {
       }
     }
   );
+
+  server.registerTool(
+    "process_keyword_comments",
+    {
+      title: "Comenta PALABRA y te lo mando por DM",
+      description:
+        "Automatiza las campanas de 'comenta PALABRA': revisa los comentarios de las ultimas publicaciones " +
+        "(o de postIds), y a cada comentario que contenga una palabra clave (sin distinguir mayusculas ni tildes, " +
+        "palabra completa) le envia UNA respuesta privada con `message`, y opcionalmente una respuesta publica " +
+        "(rota entre publicReplies). Recuerda los comentarios ya atendidos, asi que se puede ejecutar cada pocos " +
+        "minutos sin duplicar. Plantillas: {username} (@usuario), {name} y {keyword}. Ignora los comentarios " +
+        "de la propia cuenta y los de hace mas de 7 dias (limite de Meta). Usa dryRun=true para ver que haria. " +
+        "Si el token falla o falta un permiso, para y lo indica en stoppedEarly.",
+      inputSchema: {
+        account: accountSchema,
+        platform: z.enum(["instagram", "facebook"]).default("instagram"),
+        keywords: z.array(z.string().min(1)).min(1).describe("Palabras clave, ej. [\"SKILLS\"] o [\"MENTORIA\"]"),
+        message: z.string().min(1).max(1000).describe("Texto del DM, ej. 'Hola {username}! Aqui tienes...'"),
+        publicReplies: z
+          .array(z.string().min(1).max(300))
+          .optional()
+          .describe("Respuestas publicas (se van alternando para no repetir siempre la misma), ej. 'Te lo he mandado por DM {username} 📩'"),
+        postIds: z.array(z.string()).optional().describe("Solo estas publicaciones (por defecto, las ultimas postsLimit)"),
+        postsLimit: z.number().int().min(1).max(50).default(10),
+        maxSends: z.number().int().min(1).max(200).default(50).describe("Tope de DMs por ejecucion"),
+        dryRun: z.boolean().default(false),
+      },
+    },
+    async ({ account, platform, keywords, message, publicReplies, postIds, postsLimit, maxSends, dryRun }) => {
+      try {
+        const acc = getAccount(account);
+        return text(
+          await processKeywordComments({ acc, platform, keywords, message, publicReplies, postIds, postsLimit, maxSends, dryRun })
+        );
+      } catch (err) {
+        return errorText(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "publish_story",
+    {
+      title: "Publicar una historia de Instagram",
+      description:
+        "Publica una historia (24 h) en la cuenta de Instagram elegida a partir de una imagen o un video " +
+        "accesibles por URL publica (9:16 recomendado; video hasta 60 s). Las historias no llevan texto: " +
+        "va incrustado en la imagen o el video. La API no permite stickers de enlace ni encuestas.",
+      inputSchema: {
+        account: accountSchema,
+        imageUrl: z.string().url().optional(),
+        videoUrl: z.string().url().optional(),
+      },
+    },
+    async ({ account, imageUrl, videoUrl }) => {
+      try {
+        const acc = getAccount(account);
+        return text({ account: acc.alias, ...(await publishInstagramStory({ account: acc, igBusinessId: requireIgId(acc), imageUrl, videoUrl })) });
+      } catch (err) {
+        return errorText(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "list_scheduled_posts",
+    {
+      title: "Posts programados de Facebook",
+      description: "Lista los posts programados (publish_post con scheduledTime) pendientes de la Pagina de Facebook.",
+      inputSchema: { account: accountSchema, limit: z.number().int().min(1).max(100).default(25) },
+    },
+    async ({ account, limit }) => {
+      try {
+        const acc = getAccount(account);
+        return text(await listScheduledFacebookPosts({ account: acc, pageId: requirePageId(acc), limit }));
+      } catch (err) {
+        return errorText(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "delete_post",
+    {
+      title: "Borrar un post o comentario",
+      description:
+        "Borra un post de Facebook (tambien uno programado, para cancelarlo) o un comentario de FB/IG por su ID. " +
+        "Instagram no permite borrar publicaciones por API. No se puede deshacer.",
+      inputSchema: { account: accountSchema, objectId: z.string() },
+    },
+    async ({ account, objectId }) => {
+      try {
+        return text(await deleteObject({ account: getAccount(account), objectId }));
+      } catch (err) {
+        return errorText(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "hide_comment",
+    {
+      title: "Ocultar o mostrar un comentario",
+      description:
+        "Oculta (hide=true) o vuelve a mostrar un comentario en una publicacion propia. Un comentario oculto " +
+        "solo lo ven su autor y sus amigos: util para spam u ofensas sin borrarlo.",
+      inputSchema: {
+        account: accountSchema,
+        platform: z.enum(["facebook", "instagram"]),
+        commentId: z.string(),
+        hide: z.boolean().default(true),
+      },
+    },
+    async ({ account, platform, commentId, hide }) => {
+      try {
+        return text(await hideComment({ account: getAccount(account), platform, commentId, hide }));
+      } catch (err) {
+        return errorText(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "list_conversations",
+    {
+      title: "Bandeja de DMs",
+      description:
+        "Lista las conversaciones privadas (DMs) de Instagram o Messenger de la cuenta, de mas reciente a mas " +
+        "antigua, con el ultimo mensaje de cada una. Requiere instagram_manage_messages (o " +
+        "instagram_business_manage_messages con Instagram Login) / pages_messaging.",
+      inputSchema: {
+        account: accountSchema,
+        platform: z.enum(["instagram", "messenger"]).default("instagram"),
+        limit: z.number().int().min(1).max(100).default(20),
+        after: z.string().optional(),
+      },
+    },
+    async ({ account, platform, limit, after }) => {
+      try {
+        return text(await listConversations({ account: getAccount(account), platform, limit, after }));
+      } catch (err) {
+        return errorText(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "get_conversation",
+    {
+      title: "Leer una conversacion de DMs",
+      description: "Devuelve los participantes y los ultimos mensajes de una conversacion (ID de list_conversations).",
+      inputSchema: {
+        account: accountSchema,
+        conversationId: z.string(),
+        limit: z.number().int().min(1).max(100).default(20),
+      },
+    },
+    async ({ account, conversationId, limit }) => {
+      try {
+        return text(await getConversationMessages({ account: getAccount(account), conversationId, limit }));
+      } catch (err) {
+        return errorText(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "send_message",
+    {
+      title: "Enviar un DM",
+      description:
+        "Envia un mensaje privado a una persona que ya escribio a la cuenta (recipientId = su id en " +
+        "participants/from de get_conversation). Meta solo lo permite dentro de las 24 h siguientes a su ultimo " +
+        "mensaje. Para escribir a alguien que solo ha comentado, usa send_private_reply.",
+      inputSchema: {
+        account: accountSchema,
+        platform: z.enum(["instagram", "messenger"]).default("instagram"),
+        recipientId: z.string(),
+        message: z.string().min(1).max(1000),
+      },
+    },
+    async ({ account, platform, recipientId, message }) => {
+      try {
+        return text(await sendDirectMessage({ account: getAccount(account), platform, recipientId, message }));
+      } catch (err) {
+        return errorText(err);
+      }
+    }
+  );
+
 }
