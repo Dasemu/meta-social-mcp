@@ -128,34 +128,59 @@ async function graphRequest(path, { method = "GET", params = {}, account } = {})
 
 // ---------- Publicacion: Facebook Page ----------
 
-export async function publishFacebookPost({ account, pageId, message, imageUrl, videoUrl, linkUrl, media }) {
+// Programacion nativa de Facebook: published=false + scheduled_publish_time (Unix, entre
+// 10 minutos y 30 dias en el futuro). Instagram no tiene programacion por API.
+export function scheduleParams(scheduledTime, now = Date.now()) {
+  if (!scheduledTime) return {};
+  const ms = /^\d+$/.test(String(scheduledTime)) ? Number(scheduledTime) * 1000 : Date.parse(scheduledTime);
+  if (Number.isNaN(ms)) throw new Error(`scheduledTime no es una fecha valida: ${scheduledTime}`);
+  const delta = ms - now;
+  if (delta < 10 * 60 * 1000 || delta > 30 * 24 * 3600 * 1000) {
+    throw new Error("scheduledTime debe estar entre 10 minutos y 30 dias en el futuro (limite de Facebook)");
+  }
+  return { published: "false", scheduled_publish_time: Math.floor(ms / 1000) };
+}
+
+export async function publishFacebookPost({ account, pageId, message, imageUrl, videoUrl, linkUrl, media, scheduledTime }) {
+  const schedule = scheduleParams(scheduledTime);
   if (media && media.length >= 2) {
-    return publishFacebookCarousel({ account, pageId, message, media, linkUrl });
+    return publishFacebookCarousel({ account, pageId, message, media, linkUrl, schedule });
   }
   if (videoUrl) {
     return graphRequest(`${pageId}/videos`, {
       account,
       method: "POST",
-      params: { file_url: videoUrl, description: message },
+      params: { file_url: videoUrl, description: message, ...schedule },
     });
   }
   if (imageUrl) {
     return graphRequest(`${pageId}/photos`, {
       account,
       method: "POST",
-      params: { url: imageUrl, caption: message },
+      params: { url: imageUrl, caption: message, ...schedule },
     });
   }
   return graphRequest(`${pageId}/feed`, {
     account,
     method: "POST",
-    params: { message, link: linkUrl },
+    params: { message, link: linkUrl, ...schedule },
   });
+}
+
+export async function listScheduledFacebookPosts({ account, pageId, limit = 25 }) {
+  return graphRequest(`${pageId}/scheduled_posts`, {
+    account,
+    params: { fields: "id,message,scheduled_publish_time,created_time,permalink_url", limit },
+  });
+}
+
+export async function deleteObject({ account, objectId }) {
+  return graphRequest(objectId, { account, method: "DELETE" });
 }
 
 // FB multi-foto/video: cada elemento se sube sin publicar y luego se referencia
 // desde un post de feed via attached_media.
-async function publishFacebookCarousel({ account, pageId, message, media, linkUrl }) {
+async function publishFacebookCarousel({ account, pageId, message, media, linkUrl, schedule = {} }) {
   if (media.length < 2 || media.length > 10) {
     throw new Error("Un post multi-foto/video de Facebook admite entre 2 y 10 elementos");
   }
@@ -172,7 +197,7 @@ async function publishFacebookCarousel({ account, pageId, message, media, linkUr
     attachments.push({ media_fbid: uploaded.id });
   }
 
-  const params = { message, link: linkUrl };
+  const params = { message, link: linkUrl, ...schedule };
   attachments.forEach((att, i) => {
     params[`attached_media[${i}]`] = JSON.stringify(att);
   });
@@ -222,6 +247,23 @@ export async function publishInstagramPost({ account, igBusinessId, imageUrl, vi
   await waitUntilContainerReady(container.id, { account, video: Boolean(videoUrl) });
 
   // 2. Publicar el contenedor
+  const published = await graphRequest(`${igBusinessId}/media_publish`, {
+    account,
+    method: "POST",
+    params: { creation_id: container.id },
+  });
+  return { ...published, containerId: container.id };
+}
+
+// Historias de Instagram: media_type=STORIES con image_url o video_url. No llevan caption.
+export async function publishInstagramStory({ account, igBusinessId, imageUrl, videoUrl }) {
+  if (Boolean(imageUrl) === Boolean(videoUrl)) throw new Error("Una historia necesita imageUrl o videoUrl (solo uno)");
+  const container = await graphRequest(`${igBusinessId}/media`, {
+    account,
+    method: "POST",
+    params: { media_type: "STORIES", ...(videoUrl ? { video_url: videoUrl } : { image_url: imageUrl }) },
+  });
+  await waitUntilContainerReady(container.id, { account, video: Boolean(videoUrl) });
   const published = await graphRequest(`${igBusinessId}/media_publish`, {
     account,
     method: "POST",
@@ -408,7 +450,67 @@ export async function sendPrivateReply({ account, platform, ownerId, commentId, 
   });
 }
 
+// ---------- Moderacion ----------
+
+// Ocultar: IG usa `hide`, FB `is_hidden`. Un comentario oculto solo lo ve quien lo escribio.
+export async function hideComment({ account, platform, commentId, hide = true }) {
+  return graphRequest(commentId, {
+    account,
+    method: "POST",
+    params: platform === "instagram" ? { hide: hide ? "true" : "false" } : { is_hidden: hide ? "true" : "false" },
+  });
+}
+
+// ---------- Bandeja de mensajes (DMs) ----------
+//
+// Con api "facebook" los DMs de Instagram y Messenger cuelgan de la Pagina
+// (/{page-id}/conversations?platform=instagram|messenger, envio por /{page-id}/messages).
+// Con api "instagram" (Instagram Login) cuelgan de la cuenta de IG.
+// Fuera de la ventana de 24 h desde el ultimo mensaje de la persona, Meta rechaza el envio.
+function inboxOwner(account, platform) {
+  if (account.api === "instagram") return account.igId;
+  if (!account.pageId) throw new Error(`La cuenta "${account.alias}" no tiene pageId: los DMs van por la Pagina`);
+  return account.pageId;
+}
+
+export async function listConversations({ account, platform = "instagram", limit = 20, after }) {
+  return graphRequest(`${inboxOwner(account, platform)}/conversations`, {
+    account,
+    params: {
+      platform,
+      fields: "id,updated_time,participants,messages.limit(1){id,message,from,created_time}",
+      limit,
+      after,
+    },
+  });
+}
+
+export async function getConversationMessages({ account, conversationId, limit = 20 }) {
+  return graphRequest(conversationId, {
+    account,
+    params: { fields: `participants,messages.limit(${limit}){id,message,from,to,created_time,attachments}` },
+  });
+}
+
+export async function sendDirectMessage({ account, platform = "instagram", recipientId, message }) {
+  return graphRequest(`${inboxOwner(account, platform)}/messages`, {
+    account,
+    method: "POST",
+    params: {
+      recipient: { id: recipientId },
+      message: { text: message },
+      ...(account.api === "instagram" ? {} : { messaging_type: "RESPONSE" }),
+    },
+  });
+}
+
 // ---------- Verificacion de cuentas ----------
+
+export async function getOwnUsername(account) {
+  if (!account.igId) return undefined;
+  const me = await graphRequest(account.igId, { account, params: { fields: "username" } });
+  return me.username;
+}
 
 export async function verifyAccount(account) {
   const out = {};
