@@ -7,7 +7,8 @@
   "scripts": {
     "start": "node src/index.js",
     "get-ids": "node src/get-ids.js",
-    "extend-token": "node src/extend-token.js"
+    "extend-token": "node src/extend-token.js",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",
