@@ -3,7 +3,7 @@ import express from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { registerTools } from "./tools.js";
-import { mediaDir } from "./media.js";
+import { mediaDir, handleSignedUpload } from "./media.js";
 
 function buildServer() {
   const server = new McpServer({ name: "socialmcp", version: "1.0.0" });
@@ -19,6 +19,14 @@ app.use(express.json({ limit: `${uploadLimitMb}mb` }));
 // Sirve los archivos subidos via upload_media en /media/<archivo>, publicos
 // para que Meta pueda leerlos al publicar.
 app.use("/media", express.static(mediaDir()));
+
+// Subida directa con URL firmada (create_upload_url). La firma HMAC es la autenticacion,
+// asi que va antes del middleware de Bearer del MCP.
+app.put(
+  "/upload/:name",
+  express.raw({ type: ["image/*", "video/*"], limit: `${uploadLimitMb}mb` }),
+  handleSignedUpload
+);
 
 app.use((req, res, next) => {
   const requiredToken = process.env.MCP_AUTH_TOKEN;

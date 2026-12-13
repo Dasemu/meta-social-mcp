@@ -3,8 +3,9 @@
 Servidor MCP **HTTP** para publicar y gestionar contenido propio en Facebook Pages e Instagram
 (cuentas profesionales) usando la Graph API oficial de Meta.
 
-Publica y responde en **tu propia página/cuenta**. No envía mensajes ni interactúa con cuentas de
-terceros — eso lo prohíben las políticas de Meta y este servidor no lo hace.
+Publica y responde en **tus propias páginas/cuentas** (una o varias). Los únicos mensajes privados que
+envía son las *respuestas privadas* que Meta permite a quien comenta en una publicación propia (un
+mensaje por comentario, en los 7 días siguientes); no inicia conversaciones con terceros.
 
 ## 1. Requisitos previos en Meta
 
@@ -69,12 +70,44 @@ Como es un servidor HTTP, se añade por URL en vez de por comando. Ejemplo (Clau
 claude mcp add --transport http socialmcp http://127.0.0.1:3300/mcp
 ```
 
+## 4b. Varias cuentas (opcional)
+
+Por defecto el servidor usa una sola cuenta (`META_ACCESS_TOKEN`, `META_PAGE_ID`,
+`META_IG_BUSINESS_ID`). Para gestionar varias, define `META_ACCOUNTS` como un array JSON y pasa
+`account: "<alias>"` en cualquier herramienta (sin él se usa `META_DEFAULT_ACCOUNT` o la primera):
+
+```bash
+META_ACCOUNTS='[
+  {"alias":"marca","tokenEnv":"META_TOKEN_MARCA","pageId":"123","igId":"178..."},
+  {"alias":"creador","tokenEnv":"META_TOKEN_CREADOR","igId":"178...","api":"instagram"}
+]'
+META_TOKEN_MARCA=...      # token de usuario del sistema o de Pagina
+META_TOKEN_CREADOR=...    # token de "Instagram API with Instagram Login"
+```
+
+- `api: "facebook"` (por defecto) usa `graph.facebook.com` con un token de Página o de **usuario del
+  sistema** del Business Manager (recomendado: no caduca ni se invalida al cambiar la contraseña).
+- `api: "instagram"` usa `graph.instagram.com` con un token de Instagram Login, para cuentas
+  profesionales sin Página de Facebook vinculada (solo Instagram).
+- `list_accounts` con `verify: true` comprueba cada token y dice exactamente qué falla.
+
+## Errores
+
+Los errores de la Graph API se devuelven con un tipo y si tiene sentido reintentar:
+`TOKEN_INVALIDATED` (190/460, cambio de contraseña), `TOKEN_EXPIRED` (190/463), `TOKEN_INVALID`,
+`PERMISSION_DENIED`, `RATE_LIMIT`, `MEDIA_NOT_READY`, `TRANSIENT` e `INVALID_PARAMETER`, junto con
+la acción recomendada.
+
 ## 6. Herramientas disponibles
 
 | Herramienta | Qué hace | Endpoint(s) Graph API | Permisos necesarios |
 |---|---|---|---|
 | `publish_post` | Publica ya en Facebook y/o Instagram: texto, imagen, video, enlace, o un **carrusel** (2-10 elementos) via `media`. Instagram exige `imageUrl`/`videoUrl`/`media`. | `POST /{page-id}/feed`, `/photos`, `/videos` · `POST /{ig-id}/media` + `/media_publish` | `pages_manage_posts`, `pages_show_list`, `instagram_basic`, `instagram_content_publish` |
-| `upload_media` | Sube un archivo local (base64) y devuelve una URL pública servida por este mismo servidor, para usarla en `publish_post`. | — (no llama a Graph API) | — |
+| `list_accounts` | Lista las cuentas configuradas y, con `verify`, comprueba sus tokens. | `GET /{page-id}`, `GET /{ig-id}` | — |
+| `publish_container` | Publica un contenedor de Instagram ya creado (tras un `MEDIA_NOT_READY`). | `POST /{ig-id}/media_publish` | `instagram_content_publish` |
+| `upload_media` | Deja un archivo en una URL pública de este servidor a partir de `sourceUrl` (descarga) o de `dataBase64`, para usarla en `publish_post`. | — (no llama a Graph API) | — |
+| `create_upload_url` | Devuelve una URL firmada para subir un archivo local con `PUT` (p. ej. `curl --data-binary`) sin pasar base64 por el contexto. | — | — |
+| `send_private_reply` | Envía un mensaje privado a quien dejó un comentario (1 por comentario, en 7 días). | `POST /{ig-id}/messages` · `POST /{page-id}/messages` con `recipient={comment_id}` | IG: `instagram_manage_comments`, `instagram_manage_messages` (o `instagram_business_manage_comments` con Instagram Login) · FB: `pages_messaging` |
 | `list_posts` | Lee el histórico de publicaciones propias (FB o IG). | `GET /{page-id}/posts` · `GET /{ig-id}/media` | `pages_read_engagement`, `pages_show_list`, `instagram_basic` |
 | `list_comments` | Lista comentarios de un post/media propio, o respuestas de un comentario. | `GET /{object-id}/comments` | `pages_read_engagement`, `pages_manage_engagement` (FB) · `instagram_basic`, `instagram_manage_comments` (IG) |
 | `get_comment` | Lee el detalle de un comentario por ID. | `GET /{comment-id}` | igual que `list_comments` |
@@ -93,12 +126,21 @@ Pasa `media: [{ url, type }, ...]` (2 a 10 elementos, `type` es `"image"` o `"vi
 via `attached_media`; en Instagram se crean *child containers* (`is_carousel_item=true`) agrupados
 en un container padre `media_type=CAROUSEL`.
 
-### Subir contenido local (`upload_media`)
+### Opciones de Instagram en `publish_post`
+
+`instagram: { collaborators, coverUrl, thumbOffsetMs, shareToFeed, altText }`:
+`collaborators` invita hasta 3 cuentas como coautoras (el post sale también en su perfil al
+aceptar), `coverUrl`/`thumbOffsetMs`/`shareToFeed` son solo para reels y `altText` para imágenes
+(en carruseles, `media[].altText`).
+
+### Subir contenido local (`upload_media` / `create_upload_url`)
 
 Meta exige que `imageUrl`/`videoUrl` sean URLs públicas — no vale una ruta local. `upload_media`
 recibe el archivo codificado en base64, lo guarda en `MEDIA_DIR` y lo sirve en
 `MEDIA_BASE_URL/media/<archivo>` (el mismo dominio público donde ya corre este MCP, sin necesidad
-de un túnel aparte). El resultado se pasa directamente como `imageUrl`/`videoUrl`/`media[].url` a
+de un túnel aparte). Mejor que base64: `upload_media` con `sourceUrl` descarga el archivo de una URL,
+y `create_upload_url` da una URL firmada (requiere `MEDIA_SIGNING_SECRET`) a la que subir el archivo
+con `curl -X PUT -H 'Content-Type: image/png' --data-binary @archivo '<uploadUrl>'`. El resultado se pasa directamente como `imageUrl`/`videoUrl`/`media[].url` a
 `publish_post`. Los archivos se borran automáticamente pasados `MEDIA_RETENTION_DAYS` días (por
 defecto 7), y el tamaño máximo por archivo es `MAX_UPLOAD_MB` MB (por defecto 50).
 
@@ -133,8 +175,9 @@ Dos comportamientos confirmados en la practica (Graph API v26.0) que conviene te
   `media`, accesibles por una **URL pública** (no vale una ruta local ni una URL que requiera login;
   usa `upload_media` para convertir un archivo local en una URL pública).
 - Los videos/reels de Instagram (y los elementos de video en un carrusel) necesitan tiempo de
-  procesamiento: `publish_post` espera automáticamente (hasta 60s por elemento) a que el contenedor
-  esté listo antes de publicar.
+  procesamiento: `publish_post` espera automáticamente a que el contenedor esté listo
+  (`IG_VIDEO_TIMEOUT_SECONDS`, 300 s por defecto; imágenes `IG_IMAGE_TIMEOUT_SECONDS`, 60 s). Si se
+  agota, devuelve `MEDIA_NOT_READY` con el `containerId` para terminar con `publish_container`.
 - Instagram no tiene programación nativa de publicaciones ni este servidor la implementa;
   `publish_post` publica siempre de inmediato.
 

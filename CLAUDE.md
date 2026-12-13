@@ -1,15 +1,15 @@
 # CLAUDE.md
 
 ## Overview
-SocialMCP: an MCP HTTP server that publishes to and manages a single Facebook Page and
-linked Instagram professional account via Meta's Graph API (stateless streamable-HTTP MCP
+SocialMCP: an MCP HTTP server that publishes to and manages one or more Facebook Pages and
+Instagram professional accounts (`src/accounts.js`, `META_ACCOUNTS`) via Meta's Graph API (stateless streamable-HTTP MCP
 transport).
 
 ## Commands
 - Dev/run: `npm start` (serves `http://HOST:PORT/mcp`, defaults `127.0.0.1:3300`)
 - Helper scripts: `npm run get-ids` (fetch Page/IG IDs and Page Access Token), `npm run extend-token`
   (exchange a short-lived user token for a 60-day one)
-- Test: none configured yet (CI job `ci` runs `npm ci` and `node --check` on every source file)
+- Test: `npm test` (node:test, `test/*.test.js`; CI job `ci` also runs `node --check` on every source file)
 - Lint: none configured yet
 - Build: none (plain Node.js, no bundling/transpilation)
 
