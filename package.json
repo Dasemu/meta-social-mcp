@@ -1,13 +1,14 @@
 {
   "name": "socialmcp",
-  "version": "1.0.2",
+  "version": "1.0.4",
   "description": "MCP HTTP server para publicar y gestionar Facebook Pages e Instagram (cuentas profesionales) via Graph API oficial de Meta",
   "type": "module",
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
     "get-ids": "node src/get-ids.js",
-    "extend-token": "node src/extend-token.js"
+    "extend-token": "node src/extend-token.js",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",

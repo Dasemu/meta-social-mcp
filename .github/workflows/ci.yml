@@ -17,7 +17,10 @@ jobs:
 
       - run: npm ci
 
-      # No linter or test suite is configured in package.json: syntax check of every source file.
+      # No linter configured: syntax check of every source file, then the unit tests.
       - name: Syntax check
         run: |
-          for f in $(find src -name '*.js'); do node --check "$f"; done
+          for f in $(find src test -name '*.js'); do node --check "$f"; done
+
+      - name: Tests
+        run: npm test
