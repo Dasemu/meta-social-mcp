@@ -5,13 +5,14 @@ import os from "os";
 import path from "path";
 import { _resetAccountsCache, getAccount } from "../src/accounts.js";
 import { matchKeyword, renderTemplate, processKeywordComments, loadState } from "../src/engagement.js";
-import { scheduleParams, sendDirectMessage, hideComment } from "../src/graph.js";
+import { scheduleParams, sendDirectMessage, hideComment, clearPageTokenCache } from "../src/graph.js";
 
 const saved = { ...process.env };
 let calls;
 let realFetch;
 
 beforeEach(() => {
+  clearPageTokenCache();
   _resetAccountsCache();
   calls = [];
   realFetch = globalThis.fetch;
@@ -28,6 +29,10 @@ function mockFetch(responder) {
   globalThis.fetch = async (url, init = {}) => {
     const body = init.body ? Object.fromEntries(new URLSearchParams(init.body.toString())) : undefined;
     const u = new URL(String(url));
+    // Consulta del token de Pagina (graph.js): se responde sin token y no se registra.
+    if (u.searchParams.get("fields") === "access_token") {
+      return { ok: true, status: 200, statusText: "x", json: async () => ({ id: "x" }) };
+    }
     calls.push({ path: u.pathname, params: Object.fromEntries(u.searchParams), method: init.method || "GET", body });
     const data = responder(u, body, init.method || "GET");
     return { ok: !data.error, status: data.error ? 400 : 200, statusText: "x", json: async () => data };

@@ -49,6 +49,11 @@ Como sale de un token de usuario ya de larga duracion, el Page Access Token resu
 (mientras no cambies la contrasena de la cuenta ni revoques el token), asi que no hace falta
 renovarlo aparte con `extend-token`.
 
+Si en su lugar configuras un token de usuario o de usuario del sistema con la pagina asignada, el
+servidor obtiene solo el Page Access Token de esa pagina (`GET {pageId}?fields=access_token`), lo
+guarda en memoria una hora y lo usa en todas las llamadas de la cuenta. Asi se evitan los errores
+`190/2069032` ("nueva experiencia de las paginas") y `#200 publish_actions` al publicar en Facebook.
+
 ## 4. Arrancar el servidor
 
 ```bash
