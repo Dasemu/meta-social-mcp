@@ -94,10 +94,45 @@ export class GraphApiError extends Error {
   }
 }
 
+// ---------- Token de Pagina ----------
+// Las llamadas a nodos de Pagina (publicar, listar posts, insights...) exigen un Page Access
+// Token ("nueva experiencia de las paginas": error 190/2069032 o #200 publish_actions si se usa
+// un token de usuario o de usuario del sistema). Si la cuenta esta configurada con un token de
+// usuario, se obtiene aqui el token de la Pagina a partir de el (GET {pageId}?fields=access_token)
+// y se guarda en memoria. Si la consulta falla o no devuelve token, se usa el token configurado.
+const PAGE_TOKEN_TTL_MS = 60 * 60 * 1000;
+const pageTokenCache = new Map();
+
+export function clearPageTokenCache() {
+  pageTokenCache.clear();
+}
+
+async function resolveToken(acc) {
+  const base = accountToken(acc);
+  if (!acc.pageId || (acc.api && acc.api !== "facebook")) return base;
+  const cached = pageTokenCache.get(acc.alias);
+  if (cached && cached.base === base && cached.expires > Date.now()) return cached.token;
+  let token = base;
+  try {
+    const url = new URL(`${apiHost(acc)}/${ver()}/${acc.pageId}`);
+    url.searchParams.set("fields", "access_token");
+    url.searchParams.set("access_token", base);
+    const res = await fetch(url.toString());
+    const data = await res.json();
+    if (res.ok && !data.error && typeof data.access_token === "string" && data.access_token) {
+      token = data.access_token;
+    }
+  } catch {
+    token = base;
+  }
+  pageTokenCache.set(acc.alias, { base, token, expires: Date.now() + PAGE_TOKEN_TTL_MS });
+  return token;
+}
+
 async function graphRequest(path, { method = "GET", params = {}, account } = {}) {
   const acc = account || getAccount();
   // getPageAndIgIds/extend-token pasan su propio access_token en params.
-  const token = params.access_token || accountToken(acc);
+  const token = params.access_token || (await resolveToken(acc));
 
   const url = new URL(`${apiHost(acc)}/${ver()}/${path}`);
   const qs = { ...params, access_token: token };
@@ -121,6 +156,7 @@ async function graphRequest(path, { method = "GET", params = {}, account } = {})
     throw new Error(`Graph API (${path}) devolvio una respuesta no JSON (HTTP ${res.status})`);
   }
   if (!res.ok || data.error) {
+    if (data?.error?.code === 190 && !params.access_token) pageTokenCache.delete(acc.alias);
     throw new GraphApiError(path, data?.error, res.statusText);
   }
   return stripTokenFromPaging(data);

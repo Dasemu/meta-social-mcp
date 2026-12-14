@@ -4,7 +4,13 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { getAccount, listAccountConfigs, _resetAccountsCache } from "../src/accounts.js";
-import { GraphApiError, publishInstagramPost, sendPrivateReply } from "../src/graph.js";
+import {
+  GraphApiError,
+  publishInstagramPost,
+  sendPrivateReply,
+  publishFacebookPost,
+  clearPageTokenCache,
+} from "../src/graph.js";
 import { createUploadSlot, handleSignedUpload } from "../src/media.js";
 
 const saved = { ...process.env };
@@ -13,6 +19,7 @@ let realFetch;
 
 beforeEach(() => {
   _resetAccountsCache();
+  clearPageTokenCache();
   calls = [];
   realFetch = globalThis.fetch;
 });
@@ -22,8 +29,13 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-function mockFetch(responder) {
+function mockFetch(responder, { pageTokens = false } = {}) {
   globalThis.fetch = async (url, init = {}) => {
+    const u = new URL(String(url));
+    // Consulta del token de Pagina: por defecto se responde sin token y no se registra.
+    if (!pageTokens && u.searchParams.get("fields") === "access_token") {
+      return { ok: true, status: 200, statusText: "x", json: async () => ({ id: "x" }) };
+    }
     const body = init.body ? Object.fromEntries(new URLSearchParams(init.body.toString())) : undefined;
     calls.push({ url: String(url), method: init.method || "GET", body });
     const data = responder(String(url), body);
@@ -134,4 +146,40 @@ test("subida firmada: acepta la firma correcta y rechaza la manipulada", () => {
   assert.equal(ok.code, 201);
   assert.equal(ok.body.url, slot.url);
   assert.equal(fs.readFileSync(path.join(dir, name), "utf8"), "png");
+});
+
+test("publicar en Facebook usa el token de Pagina obtenido del token de usuario", async () => {
+  process.env.META_ACCOUNTS = JSON.stringify([{ alias: "a", token: "USER", pageId: "55", igId: "66" }]);
+  mockFetch(
+    (url) => {
+      const u = new URL(url);
+      if (u.searchParams.get("fields") === "access_token") return { id: "55", access_token: "PAGE" };
+      return { id: "post1" };
+    },
+    { pageTokens: true }
+  );
+  const account = getAccount("a");
+  await publishFacebookPost({ account, pageId: "55", message: "hola", imageUrl: "https://x/y.jpg" });
+  await publishFacebookPost({ account, pageId: "55", message: "otra", imageUrl: "https://x/z.jpg" });
+  const lookups = calls.filter((c) => new URL(c.url).searchParams.get("fields") === "access_token");
+  assert.equal(lookups.length, 1, "el token de Pagina se cachea");
+  assert.equal(new URL(lookups[0].url).searchParams.get("access_token"), "USER");
+  const posts = calls.filter((c) => c.method === "POST");
+  assert.equal(posts.length, 2);
+  for (const p of posts) assert.equal(p.body.access_token, "PAGE");
+});
+
+test("si no se puede obtener el token de Pagina se usa el configurado", async () => {
+  process.env.META_ACCOUNTS = JSON.stringify([{ alias: "a", token: "PAGETOKEN", pageId: "55" }]);
+  mockFetch(
+    (url) => {
+      const u = new URL(url);
+      if (u.searchParams.get("fields") === "access_token") return { error: { code: 100, message: "no" } };
+      return { id: "post1" };
+    },
+    { pageTokens: true }
+  );
+  await publishFacebookPost({ account: getAccount("a"), pageId: "55", message: "hola", imageUrl: "https://x/y.jpg" });
+  const post = calls.find((c) => c.method === "POST");
+  assert.equal(post.body.access_token, "PAGETOKEN");
 });
