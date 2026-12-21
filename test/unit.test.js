@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";
@@ -11,7 +12,7 @@ import {
   publishFacebookPost,
   clearPageTokenCache,
 } from "../src/graph.js";
-import { createUploadSlot, handleSignedUpload } from "../src/media.js";
+import { createUploadSlot, handleSignedUpload, requireMediaSignature } from "../src/media.js";
 
 const saved = { ...process.env };
 let calls;
@@ -123,7 +124,7 @@ test("respuesta privada manda recipient.comment_id al endpoint /messages", async
   assert.deepEqual(JSON.parse(calls[0].body.message), { text: "hola" });
 });
 
-test("subida firmada: acepta la firma correcta y rechaza la manipulada", () => {
+test("subida firmada: acepta la firma correcta y rechaza la manipulada", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "socialmcp-"));
   process.env.MEDIA_DIR = dir;
   process.env.MEDIA_BASE_URL = "https://mcp.example.com/social";
@@ -139,13 +140,26 @@ test("subida firmada: acepta la firma correcta y rechaza la manipulada", () => {
   };
   const query = Object.fromEntries(u.searchParams);
   const bad = res();
-  handleSignedUpload({ params: { name }, query: { ...query, sig: "0".repeat(64) }, body: Buffer.from("x") }, bad);
+  const upload = (q, body) =>
+    Object.assign(Readable.from([Buffer.from(body)]), { params: { name }, query: q, headers: { "content-type": "image/png" } });
+  await handleSignedUpload(upload({ ...query, sig: "0".repeat(64) }, "x"), bad);
   assert.equal(bad.code, 403);
   const ok = res();
-  handleSignedUpload({ params: { name }, query, body: Buffer.from("png") }, ok);
+  await handleSignedUpload(upload(query, "png"), ok);
   assert.equal(ok.code, 201);
-  assert.equal(ok.body.url, slot.url);
+  assert.equal(new URL(ok.body.url).pathname, new URL(slot.url).pathname);
   assert.equal(fs.readFileSync(path.join(dir, name), "utf8"), "png");
+
+  const download = (q) => {
+    const r = res();
+    let passed = false;
+    requireMediaSignature({ path: `/${name}`, query: q }, r, () => (passed = true));
+    return passed ? 200 : r.code;
+  };
+  const signed = Object.fromEntries(new URL(ok.body.url).searchParams);
+  assert.equal(download(signed), 200);
+  assert.equal(download({}), 403);
+  assert.equal(download({ ...signed, exp: String(Number(signed.exp) + 60) }), 403);
 });
 
 test("publicar en Facebook usa el token de Pagina obtenido del token de usuario", async () => {

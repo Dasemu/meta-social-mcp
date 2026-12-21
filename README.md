@@ -67,6 +67,16 @@ independiente, tal como recomienda el SDK para streamable HTTP sin estado.
 Si defines `MCP_AUTH_TOKEN` en `.env`, todas las peticiones deberán incluir la cabecera
 `Authorization: Bearer <ese valor>`.
 
+### Desplegar con remote-mcp-manager
+
+Se puede instalar con [remote-mcp-manager](https://github.com/Dasemu/remote-mcp-manager) desde la URL de este
+repositorio: lo construye con Node (`npm start`), inyecta `HOST`/`PORT` y sirve el MCP en
+`https://<tu-dominio>/mcp/<slug>` con token bearer. Rellena en la instalación `META_ACCESS_TOKEN` (o
+`META_ACCOUNTS` y sus tokens), `META_APP_ID`, `META_APP_SECRET`, `META_PAGE_ID` y `META_IG_BUSINESS_ID`. El
+manager, además del MCP, puede publicar los archivos: pon en la instalación
+`MEDIA_BASE_URL=https://<tu-dominio>/files/<slug>`, `MEDIA_SIGNING_SECRET` (>= 32 caracteres),
+`MCP_PUBLIC_FILE_PATHS=media` y `MCP_PUBLIC_UPLOAD_PATHS=upload`.
+
 ## 5. Conectar el MCP a un cliente
 
 Como es un servidor HTTP, se añade por URL en vez de por comando. Ejemplo (Claude Code):
@@ -111,6 +121,7 @@ la acción recomendada.
 | `list_accounts` | Lista las cuentas configuradas y, con `verify`, comprueba sus tokens. | `GET /{page-id}`, `GET /{ig-id}` | — |
 | `publish_container` | Publica un contenedor de Instagram ya creado (tras un `MEDIA_NOT_READY`). | `POST /{ig-id}/media_publish` | `instagram_content_publish` |
 | `upload_media` | Deja un archivo en una URL pública de este servidor a partir de `sourceUrl` (descarga) o de `dataBase64`, para usarla en `publish_post`. | — (no llama a Graph API) | — |
+| `upload_media_file` | Recibe una imagen o video que el usuario adjuntó en Claude (subida de archivos MCP, extensión experimental `io.modelcontextprotocol/files`) y devuelve su URL pública para `publish_post`. Necesita `MEDIA_SIGNING_SECRET`. | — (no llama a Graph API) | — |
 | `create_upload_url` | Devuelve una URL firmada para subir un archivo local con `PUT` (p. ej. `curl --data-binary`) sin pasar base64 por el contexto. | — | — |
 | `send_private_reply` | Envía un mensaje privado a quien dejó un comentario (1 por comentario, en 7 días). | `POST /{ig-id}/messages` · `POST /{page-id}/messages` con `recipient={comment_id}` | IG: `instagram_manage_comments`, `instagram_manage_messages` (o `instagram_business_manage_comments` con Instagram Login) · FB: `pages_messaging` |
 | `process_keyword_comments` | "Comenta PALABRA": DM automático (y respuesta pública opcional) a cada comentario con la palabra clave, sin repetir. | comentarios + `POST /{id}/messages` | igual que `send_private_reply` |
@@ -161,11 +172,16 @@ aceptar), `coverUrl`/`thumbOffsetMs`/`shareToFeed` son solo para reels y `altTex
 Meta exige que `imageUrl`/`videoUrl` sean URLs públicas — no vale una ruta local. `upload_media`
 recibe el archivo codificado en base64, lo guarda en `MEDIA_DIR` y lo sirve en
 `MEDIA_BASE_URL/media/<archivo>` (el mismo dominio público donde ya corre este MCP, sin necesidad
-de un túnel aparte). Mejor que base64: `upload_media` con `sourceUrl` descarga el archivo de una URL,
+de un túnel aparte). Con `MEDIA_SIGNING_SECRET` esa URL va firmada y caduca a los `MEDIA_RETENTION_DAYS` días; sin
+firma se responde 403. Mejor que base64: `upload_media` con `sourceUrl` descarga el archivo de una URL,
 y `create_upload_url` da una URL firmada (requiere `MEDIA_SIGNING_SECRET`) a la que subir el archivo
 con `curl -X PUT -H 'Content-Type: image/png' --data-binary @archivo '<uploadUrl>'`. El resultado se pasa directamente como `imageUrl`/`videoUrl`/`media[].url` a
 `publish_post`. Los archivos se borran automáticamente pasados `MEDIA_RETENTION_DAYS` días (por
 defecto 7), y el tamaño máximo por archivo es `MAX_UPLOAD_MB` MB (por defecto 50).
+
+#### Archivos adjuntos de Claude (`upload_media_file`)
+
+`upload_media_file` usa la extensión experimental de transferencia de archivos de MCP: la primera llamada solo lleva los metadatos del archivo y el servidor responde con una URL de subida (la misma ranura firmada de `create_upload_url`, `credentials: "omit"`); Claude hace el `PUT` y repite la llamada con `requestState`, y el servidor comprueba tamaño y SHA-256 y devuelve la URL pública. Requisitos: `MEDIA_BASE_URL` apunta a un host público que pasa `/upload/` y `/media/` a este servidor (con remote-mcp-manager, `https://<tu-dominio>/files/<slug>` y las variables `MCP_PUBLIC_*_PATHS`) y Anthropic ha aprobado ese host para el conector. El servidor corre sobre el SDK 2.x de MCP (`@modelcontextprotocol/server`, zod 4) y sigue atendiendo a clientes de 2025 sin estado.
 
 ### Insights (`get_post_insights` / `get_account_insights`)
 
