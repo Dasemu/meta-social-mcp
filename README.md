@@ -67,6 +67,15 @@ independiente, tal como recomienda el SDK para streamable HTTP sin estado.
 Si defines `MCP_AUTH_TOKEN` en `.env`, todas las peticiones deberán incluir la cabecera
 `Authorization: Bearer <ese valor>`.
 
+### Desplegar con remote-mcp-manager
+
+Se puede instalar con [remote-mcp-manager](https://github.com/Dasemu/remote-mcp-manager) desde la URL de este
+repositorio: lo construye con Node (`npm start`), inyecta `HOST`/`PORT` y sirve el MCP en
+`https://<tu-dominio>/mcp/<slug>` con token bearer. Rellena en la instalación `META_ACCESS_TOKEN` (o
+`META_ACCOUNTS` y sus tokens), `META_APP_ID`, `META_APP_SECRET`, `META_PAGE_ID` y `META_IG_BUSINESS_ID`. El
+manager solo proxifica la ruta del MCP: las URLs públicas de `upload_media` (`MEDIA_BASE_URL`) no pasan por él,
+así que para subir archivos locales necesitas exponer esa ruta aparte o pasar URLs públicas ya existentes.
+
 ## 5. Conectar el MCP a un cliente
 
 Como es un servidor HTTP, se añade por URL en vez de por comando. Ejemplo (Claude Code):
