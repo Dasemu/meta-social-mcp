@@ -29,11 +29,11 @@ function publicBaseUrl() {
   return base.replace(/\/+$/, "");
 }
 
-function maxUploadBytes() {
+export function maxUploadBytes() {
   return (Number(process.env.MAX_UPLOAD_MB) || 50) * 1024 * 1024;
 }
 
-function checkMime(mimeType) {
+export function checkMime(mimeType) {
   if (!mimeType || !(mimeType.startsWith("image/") || mimeType.startsWith("video/"))) {
     throw new Error("mimeType debe ser image/* o video/*");
   }
@@ -159,4 +159,12 @@ function cleanupOldMedia() {
       // ignora errores de limpieza puntuales, no deben afectar la subida actual
     }
   }
+}
+
+// Archivo ya subido a una ranura de subida (PUT /upload/<storedName>): su ruta, tamano y URL publica.
+export function uploadedMedia(storedName) {
+  if (!/^[0-9a-f-]{36}\.[a-z0-9]{2,5}$/.test(storedName)) throw new Error("nombre no valido");
+  const target = path.join(mediaDir(), storedName);
+  if (!fs.existsSync(target)) return undefined;
+  return { path: target, sizeBytes: fs.statSync(target).size, url: `${publicBaseUrl()}/media/${storedName}` };
 }
