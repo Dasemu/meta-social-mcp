@@ -24,7 +24,17 @@ import {
   sendDirectMessage,
 } from "./graph.js";
 import { processKeywordComments } from "./engagement.js";
-import { saveMedia, saveMediaFromUrl, createUploadSlot } from "./media.js";
+import { saveMedia, saveMediaFromUrl, createUploadSlot, checkMime, maxUploadBytes, uploadedMedia } from "./media.js";
+import {
+  callDeclares,
+  fileToolInput,
+  FileTransferRefusal,
+  InvalidRequestState,
+  PendingUploads,
+} from "./file-transfer.js";
+import crypto from "crypto";
+import fs from "fs";
+import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import { getAccount, listAccountConfigs, requirePageId, requireIgId } from "./accounts.js";
 
 function text(payload) {
@@ -49,6 +59,9 @@ const usernameSchema = z
   .string()
   .regex(/^[A-Za-z0-9._]{1,30}$/, "username de Instagram sin @")
   .transform((u) => u.replace(/^@/, ""));
+
+const pendingUploads = new PendingUploads();
+const UPLOAD_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/quicktime"];
 
 export function registerTools(server) {
   server.registerTool(
@@ -259,6 +272,66 @@ export function registerTools(server) {
         if (!dataBase64) throw new Error("Falta sourceUrl o dataBase64 (o usa create_upload_url)");
         return text(saveMedia({ filename, mimeType, dataBase64 }));
       } catch (err) {
+        return errorText(err);
+      }
+    }
+  );
+
+  server.registerTool(
+    "upload_media_file",
+    {
+      title: "Subir un archivo adjunto para publicar",
+      description:
+        "Recibe una imagen o video que el usuario adjunto en Claude (subida de archivos MCP) y lo deja en una URL " +
+        "publica de este servidor para usarla en publish_post (imageUrl/videoUrl/media). Devuelve `url`. " +
+        "Requiere un cliente con soporte de subida de archivos; si no, usa upload_media con sourceUrl o " +
+        "create_upload_url.",
+      inputSchema: fileToolInput(
+        {},
+        { accept: UPLOAD_MIME_TYPES, maxSize: maxUploadBytes(), description: "Imagen (JPEG, PNG, WebP, GIF) o video (MP4, MOV)." }
+      ),
+      annotations: { title: "Subir un archivo adjunto para publicar", readOnlyHint: false, destructiveHint: true },
+    },
+    async ({ file }, ctx) => {
+      try {
+        const args = { file };
+        const state = ctx.mcpReq.requestState();
+        if (state === undefined) {
+          if (file.data !== undefined) throw new FileTransferRefusal("Esta herramienta no acepta los datos del archivo en la llamada.");
+          if (!Number.isInteger(file.size) || file.size <= 0) throw new FileTransferRefusal("El archivo esta vacio.");
+          if (file.size > maxUploadBytes()) throw new FileTransferRefusal(`El archivo supera el limite de ${maxUploadBytes() / (1024 * 1024)}MB`);
+          if (!callDeclares(ctx, "upload")) throw new FileTransferRefusal("Esta app no puede enviar archivos a este conector, asi que la herramienta no se ejecuto.");
+          checkMime(file.mimeType);
+          const slot = createUploadSlot({ filename: file.name, mimeType: file.mimeType, expiresInSeconds: 3600 });
+          const storedName = new URL(slot.url).pathname.split("/").pop();
+          const requestState = pendingUploads.create("upload_media_file", args, { storedName, size: file.size });
+          return {
+            resultType: "input_required",
+            requestState,
+            _meta: {
+              "io.modelcontextprotocol/files": {
+                uploads: [{ fileId: file.id, url: slot.uploadUrl, method: "PUT", headers: slot.headers, credentials: "omit" }],
+              },
+            },
+          };
+        }
+        const pending = pendingUploads.consume(state, "upload_media_file", args);
+        const stored = uploadedMedia(pending.storedName);
+        if (!stored || stored.sizeBytes !== pending.size) {
+          if (stored) fs.unlinkSync(stored.path);
+          throw new FileTransferRefusal("El archivo no llego completo. Repite la subida.");
+        }
+        if (file.digest?.value) {
+          const actual = crypto.createHash("sha256").update(fs.readFileSync(stored.path)).digest("base64url");
+          if (actual !== file.digest.value) {
+            fs.unlinkSync(stored.path);
+            throw new FileTransferRefusal("El SHA-256 del archivo no coincide con su digest.");
+          }
+        }
+        return text({ url: stored.url, storedName: pending.storedName, sizeBytes: stored.sizeBytes });
+      } catch (err) {
+        if (err instanceof InvalidRequestState) throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Invalid or expired requestState");
+        if (err instanceof FileTransferRefusal) return errorText(err);
         return errorText(err);
       }
     }

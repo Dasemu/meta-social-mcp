@@ -1,12 +1,13 @@
 import "dotenv/config";
 import express from "express";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import { toNodeHandler } from "@modelcontextprotocol/node";
+import { filesExtension } from "./file-transfer.js";
 import { registerTools } from "./tools.js";
 import { mediaDir, handleSignedUpload } from "./media.js";
 
 function buildServer() {
-  const server = new McpServer({ name: "socialmcp", version: "1.0.0" });
+  const server = new McpServer({ name: "socialmcp", version: "1.0.0" }, { extensions: [filesExtension] });
   registerTools(server);
   return server;
 }
@@ -41,18 +42,10 @@ app.use((req, res, next) => {
 
 // Servidor stateless: cada peticion crea su propia instancia de McpServer/transport
 // (patron recomendado por el SDK para streamable HTTP sin sesion).
+const mcpHandler = toNodeHandler(createMcpHandler(buildServer, { responseMode: "json" }));
 app.post("/mcp", async (req, res) => {
   try {
-    const server = buildServer();
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-    });
-    res.on("close", () => {
-      transport.close();
-      server.close();
-    });
-    await server.connect(transport);
-    await transport.handleRequest(req, res, req.body);
+    await mcpHandler(req, res, req.body);
   } catch (err) {
     console.error("Error manejando peticion MCP:", err);
     if (!res.headersSent) {
