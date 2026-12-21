@@ -29,6 +29,43 @@ function publicBaseUrl() {
   return base.replace(/\/+$/, "");
 }
 
+const STORED_NAME = /^[0-9a-f-]{36}\.[a-z0-9]{2,5}$/;
+
+function retentionSeconds() {
+  return (Number(process.env.MEDIA_RETENTION_DAYS) || 7) * 24 * 60 * 60;
+}
+
+// URL publica de un archivo guardado. Con MEDIA_SIGNING_SECRET va firmada y caduca cuando el
+// archivo se borraria (MEDIA_RETENTION_DAYS); sin el, queda sin firmar (uso local).
+export function mediaUrl(storedName) {
+  const url = `${publicBaseUrl()}/media/${storedName}`;
+  if (!signingEnabled()) return url;
+  const exp = Math.floor(Date.now() / 1000) + retentionSeconds();
+  return `${url}?${new URLSearchParams({ exp: String(exp), sig: sign("media", storedName, exp) })}`;
+}
+
+function signingEnabled() {
+  return (process.env.MEDIA_SIGNING_SECRET || "").length >= 32;
+}
+
+function matches(expected, given) {
+  const a = Buffer.from(expected);
+  const b = Buffer.from(String(given));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// Middleware de GET /media/<archivo>: con secreto configurado exige firma vigente.
+export function requireMediaSignature(req, res, next) {
+  if (!signingEnabled()) return next();
+  const storedName = req.path.slice(1);
+  const { exp, sig } = req.query;
+  if (!STORED_NAME.test(storedName) || !sig || !matches(sign("media", storedName, Number(exp)), sig)) {
+    return res.status(403).json({ error: "firma no valida" });
+  }
+  if (!(Number(exp) >= Date.now() / 1000)) return res.status(403).json({ error: "URL caducada" });
+  next();
+}
+
 export function maxUploadBytes() {
   return (Number(process.env.MAX_UPLOAD_MB) || 50) * 1024 * 1024;
 }
@@ -47,7 +84,7 @@ function storeBuffer(buffer, { filename, mimeType }) {
   const storedName = `${crypto.randomUUID()}.${extensionFor(mimeType, filename)}`;
   fs.writeFileSync(path.join(mediaDir(), storedName), buffer);
   cleanupOldMedia();
-  return { url: `${publicBaseUrl()}/media/${storedName}`, storedName, sizeBytes: buffer.length };
+  return { url: mediaUrl(storedName), storedName, sizeBytes: buffer.length };
 }
 
 // Descarga un archivo de una URL (por ejemplo la URL firmada de un generador de imagenes o
@@ -89,8 +126,8 @@ function signingSecret() {
   return secret;
 }
 
-function sign(storedName, mimeType, exp) {
-  return crypto.createHmac("sha256", signingSecret()).update(`${storedName}\n${mimeType}\n${exp}`).digest("hex");
+function sign(...parts) {
+  return crypto.createHmac("sha256", signingSecret()).update(parts.join("\n")).digest("hex");
 }
 
 export function createUploadSlot({ filename, mimeType, expiresInSeconds = 900 }) {
@@ -103,40 +140,59 @@ export function createUploadSlot({ filename, mimeType, expiresInSeconds = 900 })
     uploadUrl: `${publicBaseUrl()}/upload/${storedName}?${qs}`,
     method: "PUT",
     headers: { "Content-Type": mimeType },
-    url: `${publicBaseUrl()}/media/${storedName}`,
+    url: mediaUrl(storedName),
     expiresAt: new Date(exp * 1000).toISOString(),
     maxBytes: maxUploadBytes(),
     example: `curl -sf -X PUT -H 'Content-Type: ${mimeType}' --data-binary @ARCHIVO '<uploadUrl>'`,
   };
 }
 
-// Handler Express para PUT /upload/:name (registrado antes del middleware de auth del MCP).
-export function handleSignedUpload(req, res) {
+// Handler Express para PUT /upload/:name (registrado antes del middleware de auth del MCP). La ruta es
+// publica: la firma se comprueba antes de leer el cuerpo, que va a disco sin pasar por memoria.
+export async function handleSignedUpload(req, res) {
+  let partial;
   try {
     const storedName = req.params.name;
-    if (!/^[0-9a-f-]{36}\.[a-z0-9]{2,5}$/.test(storedName)) {
-      return res.status(400).json({ error: "nombre no valido" });
-    }
+    if (!STORED_NAME.test(storedName)) return res.status(400).json({ error: "nombre no valido" });
     const { type, exp, sig } = req.query;
     const expNum = Number(exp);
     if (!type || !expNum || !sig) return res.status(400).json({ error: "faltan type/exp/sig" });
     if (expNum < Date.now() / 1000) return res.status(403).json({ error: "URL de subida caducada" });
-    const expected = Buffer.from(sign(storedName, String(type), expNum));
-    const given = Buffer.from(String(sig));
-    if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) {
-      return res.status(403).json({ error: "firma no valida" });
+    if (!matches(sign(storedName, String(type), expNum), sig)) return res.status(403).json({ error: "firma no valida" });
+    if (!/^(image|video)\//.test(req.headers["content-type"] || "")) {
+      return res.status(415).json({ error: "usa Content-Type igual al firmado" });
     }
+    const tooLarge = () => res.status(413).json({ error: "archivo demasiado grande" });
+    if (Number(req.headers["content-length"]) > maxUploadBytes()) return tooLarge();
+
     const target = path.join(mediaDir(), storedName);
     if (fs.existsSync(target)) return res.status(409).json({ error: "ya subido" });
-    const body = req.body;
-    if (!Buffer.isBuffer(body) || body.length === 0) {
-      return res.status(400).json({ error: "cuerpo vacio (usa Content-Type igual al firmado)" });
+    const file = await fs.promises.open(`${target}.part`, "wx").catch((err) => {
+      if (err.code !== "EEXIST") throw err;
+    });
+    if (!file) return res.status(409).json({ error: "subida en curso" });
+    partial = `${target}.part`;
+
+    let size = 0;
+    try {
+      // for await sobre la peticion: respeta la contrapresion y falla si el cliente corta.
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > maxUploadBytes()) return tooLarge();
+        await file.write(chunk);
+      }
+    } finally {
+      await file.close();
     }
-    fs.writeFileSync(target, body);
+    if (size === 0) return res.status(400).json({ error: "cuerpo vacio" });
+    await fs.promises.rename(partial, target);
     cleanupOldMedia();
-    return res.status(201).json({ url: `${publicBaseUrl()}/media/${storedName}`, sizeBytes: body.length });
+    return res.status(201).json({ url: mediaUrl(storedName), sizeBytes: size });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    console.error("Error en la subida firmada:", err.message);
+    if (!res.headersSent) res.status(500).json({ error: "no se pudo guardar el archivo" });
+  } finally {
+    if (partial) await fs.promises.rm(partial, { force: true });
   }
 }
 
@@ -147,8 +203,7 @@ export function saveMedia({ filename, mimeType, dataBase64 }) {
 }
 
 function cleanupOldMedia() {
-  const retentionDays = Number(process.env.MEDIA_RETENTION_DAYS) || 7;
-  const cutoff = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
+  const cutoff = Date.now() - retentionSeconds() * 1000;
   const dir = mediaDir();
   for (const name of fs.readdirSync(dir)) {
     const filePath = path.join(dir, name);
@@ -163,8 +218,8 @@ function cleanupOldMedia() {
 
 // Archivo ya subido a una ranura de subida (PUT /upload/<storedName>): su ruta, tamano y URL publica.
 export function uploadedMedia(storedName) {
-  if (!/^[0-9a-f-]{36}\.[a-z0-9]{2,5}$/.test(storedName)) throw new Error("nombre no valido");
+  if (!STORED_NAME.test(storedName)) throw new Error("nombre no valido");
   const target = path.join(mediaDir(), storedName);
   if (!fs.existsSync(target)) return undefined;
-  return { path: target, sizeBytes: fs.statSync(target).size, url: `${publicBaseUrl()}/media/${storedName}` };
+  return { path: target, sizeBytes: fs.statSync(target).size, url: mediaUrl(storedName) };
 }

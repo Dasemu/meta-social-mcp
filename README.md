@@ -73,8 +73,9 @@ Se puede instalar con [remote-mcp-manager](https://github.com/Dasemu/remote-mcp-
 repositorio: lo construye con Node (`npm start`), inyecta `HOST`/`PORT` y sirve el MCP en
 `https://<tu-dominio>/mcp/<slug>` con token bearer. Rellena en la instalación `META_ACCESS_TOKEN` (o
 `META_ACCOUNTS` y sus tokens), `META_APP_ID`, `META_APP_SECRET`, `META_PAGE_ID` y `META_IG_BUSINESS_ID`. El
-manager solo proxifica la ruta del MCP: las URLs públicas de `upload_media` (`MEDIA_BASE_URL`) no pasan por él,
-así que para subir archivos locales necesitas exponer esa ruta aparte o pasar URLs públicas ya existentes.
+manager, además del MCP, puede publicar los archivos: pon en la instalación
+`MEDIA_BASE_URL=https://<tu-dominio>/files/<slug>`, `MEDIA_SIGNING_SECRET` (>= 32 caracteres),
+`MCP_PUBLIC_FILE_PATHS=media` y `MCP_PUBLIC_UPLOAD_PATHS=upload`.
 
 ## 5. Conectar el MCP a un cliente
 
@@ -171,7 +172,8 @@ aceptar), `coverUrl`/`thumbOffsetMs`/`shareToFeed` son solo para reels y `altTex
 Meta exige que `imageUrl`/`videoUrl` sean URLs públicas — no vale una ruta local. `upload_media`
 recibe el archivo codificado en base64, lo guarda en `MEDIA_DIR` y lo sirve en
 `MEDIA_BASE_URL/media/<archivo>` (el mismo dominio público donde ya corre este MCP, sin necesidad
-de un túnel aparte). Mejor que base64: `upload_media` con `sourceUrl` descarga el archivo de una URL,
+de un túnel aparte). Con `MEDIA_SIGNING_SECRET` esa URL va firmada y caduca a los `MEDIA_RETENTION_DAYS` días; sin
+firma se responde 403. Mejor que base64: `upload_media` con `sourceUrl` descarga el archivo de una URL,
 y `create_upload_url` da una URL firmada (requiere `MEDIA_SIGNING_SECRET`) a la que subir el archivo
 con `curl -X PUT -H 'Content-Type: image/png' --data-binary @archivo '<uploadUrl>'`. El resultado se pasa directamente como `imageUrl`/`videoUrl`/`media[].url` a
 `publish_post`. Los archivos se borran automáticamente pasados `MEDIA_RETENTION_DAYS` días (por
@@ -179,7 +181,7 @@ defecto 7), y el tamaño máximo por archivo es `MAX_UPLOAD_MB` MB (por defecto 
 
 #### Archivos adjuntos de Claude (`upload_media_file`)
 
-`upload_media_file` usa la extensión experimental de transferencia de archivos de MCP: la primera llamada solo lleva los metadatos del archivo y el servidor responde con una URL de subida (la misma ranura firmada de `create_upload_url`, `credentials: "omit"`); Claude hace el `PUT` y repite la llamada con `requestState`, y el servidor comprueba tamaño y SHA-256 y devuelve la URL pública. Requisitos: `MEDIA_BASE_URL` apunta a un host público que pasa `/upload/` y `/media/` a este servidor (con remote-mcp-manager hace falta un host propio, porque el manager solo proxifica `/mcp`) y Anthropic ha aprobado ese host para el conector. El servidor corre sobre el SDK 2.x de MCP (`@modelcontextprotocol/server`, zod 4) y sigue atendiendo a clientes de 2025 sin estado.
+`upload_media_file` usa la extensión experimental de transferencia de archivos de MCP: la primera llamada solo lleva los metadatos del archivo y el servidor responde con una URL de subida (la misma ranura firmada de `create_upload_url`, `credentials: "omit"`); Claude hace el `PUT` y repite la llamada con `requestState`, y el servidor comprueba tamaño y SHA-256 y devuelve la URL pública. Requisitos: `MEDIA_BASE_URL` apunta a un host público que pasa `/upload/` y `/media/` a este servidor (con remote-mcp-manager, `https://<tu-dominio>/files/<slug>` y las variables `MCP_PUBLIC_*_PATHS`) y Anthropic ha aprobado ese host para el conector. El servidor corre sobre el SDK 2.x de MCP (`@modelcontextprotocol/server`, zod 4) y sigue atendiendo a clientes de 2025 sin estado.
 
 ### Insights (`get_post_insights` / `get_account_insights`)
 
