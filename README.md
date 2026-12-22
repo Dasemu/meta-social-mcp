@@ -196,6 +196,8 @@ ese permiso añadido.
 
 Dos comportamientos confirmados en la practica (Graph API v26.0) que conviene tener en cuenta:
 
+- **`get_account_insights` manda `period=day` si se omite** (Instagram lo exige). Las metricas de
+  Instagram que requieren `metric_type=total_value` (`profile_views`, `views`...) no estan soportadas.
 - **`get_post_insights` en Facebook siempre manda `period` explicito (por defecto `lifetime`)**.
   Si se omite `period`, Meta puede aplicar internamente una ventana de fechas reciente y estrecha
   y devolver `data: []` para cualquier post fuera de ella, sin error — parece que no hay datos
