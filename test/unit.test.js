@@ -11,6 +11,8 @@ import {
   sendPrivateReply,
   publishFacebookPost,
   clearPageTokenCache,
+  getFacebookPageInsights,
+  getInstagramAccountInsights,
 } from "../src/graph.js";
 import { createUploadSlot, handleSignedUpload, requireMediaSignature } from "../src/media.js";
 
@@ -196,4 +198,16 @@ test("si no se puede obtener el token de Pagina se usa el configurado", async ()
   await publishFacebookPost({ account: getAccount("a"), pageId: "55", message: "hola", imageUrl: "https://x/y.jpg" });
   const post = calls.find((c) => c.method === "POST");
   assert.equal(post.body.access_token, "PAGETOKEN");
+});
+
+test("account insights default to valid metrics and a daily period", async () => {
+  mockFetch(() => ({ data: [] }));
+  const account = { alias: "a", token: "t" };
+  await getFacebookPageInsights({ account, pageId: "1" });
+  await getInstagramAccountInsights({ account, igBusinessId: "2" });
+  const [fb, ig] = calls.map((call) => new URL(call.url).searchParams);
+  assert.equal(fb.get("metric"), "page_media_view,page_total_media_view_unique,page_post_engagements,page_follows");
+  assert.equal(fb.get("period"), "day");
+  assert.equal(ig.get("metric"), "reach,follower_count");
+  assert.equal(ig.get("period"), "day");
 });
