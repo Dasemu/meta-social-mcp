@@ -582,8 +582,15 @@ const DEFAULT_FB_POST_METRICS = [
   "post_activity_by_action_type",
 ];
 const DEFAULT_IG_MEDIA_METRICS = ["reach", "likes", "comments", "saved", "shares", "total_interactions"];
-const DEFAULT_FB_PAGE_METRICS = ["page_impressions", "page_engaged_users", "page_fans"];
-const DEFAULT_IG_ACCOUNT_METRICS = ["reach", "profile_views", "follower_count"];
+// Confirmed on v26.0. IG metrics such as profile_views or views need metric_type=total_value,
+// so they are not part of the default. Instagram rejects requests without `period`.
+const DEFAULT_FB_PAGE_METRICS = [
+  "page_media_view",
+  "page_total_media_view_unique",
+  "page_post_engagements",
+  "page_follows",
+];
+const DEFAULT_IG_ACCOUNT_METRICS = ["reach", "follower_count"];
 
 // El period por defecto de la API para /{post-id}/insights cuando se omite `period` no
 // es fiable: en la practica hemos visto que sin period explicito Meta aplica una ventana
@@ -605,7 +612,7 @@ export async function getInstagramMediaInsights({ account, mediaId, metrics }) {
   });
 }
 
-export async function getFacebookPageInsights({ account, pageId, metrics, period, since, until }) {
+export async function getFacebookPageInsights({ account, pageId, metrics, period = "day", since, until }) {
   return graphRequest(`${pageId}/insights`, {
     account,
     params: {
@@ -617,7 +624,7 @@ export async function getFacebookPageInsights({ account, pageId, metrics, period
   });
 }
 
-export async function getInstagramAccountInsights({ account, igBusinessId, metrics, period, since, until }) {
+export async function getInstagramAccountInsights({ account, igBusinessId, metrics, period = "day", since, until }) {
   return graphRequest(`${igBusinessId}/insights`, {
     account,
     params: {
