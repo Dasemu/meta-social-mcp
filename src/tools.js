@@ -117,7 +117,7 @@ export function registerTools(server) {
         "Instagram exige imageUrl/videoUrl o media (no admite publicaciones de solo texto). " +
         "Para publicar un carrusel (varias imagenes/videos deslizables en un mismo post) usa `media` " +
         "con 2 a 10 elementos en vez de imageUrl/videoUrl. Las opciones `instagram` (colaboradores, portada " +
-        "del reel, share_to_feed, alt text) solo se aplican a Instagram. Si la respuesta es MEDIA_NOT_READY, " +
+        "del reel, share_to_feed, alt text, etiqueta de IA) solo se aplican a Instagram. Si la respuesta es MEDIA_NOT_READY, " +
         "no se ha publicado: usa publish_container con el containerId que indica el error.",
       inputSchema: {
         account: accountSchema,
@@ -166,6 +166,13 @@ export function registerTools(server) {
               .describe("Solo reels: milisegundo del fotograma de miniatura (ignorado si hay coverUrl)"),
             shareToFeed: z.boolean().optional().describe("Solo reels: mostrar tambien en el feed (por defecto si)"),
             altText: z.string().max(1000).optional().describe("Solo imagen unica: texto alternativo"),
+            aiGenerated: z
+              .boolean()
+              .optional()
+              .describe(
+                "true = pone la etiqueta de IA de Instagram. Usalo con contenido realista hecho con IA (voz, video o " +
+                  "imagen). Reels, imagenes y carruseles. Hay que indicarlo al publicar; en Facebook no tiene efecto."
+              ),
           })
           .optional(),
       },

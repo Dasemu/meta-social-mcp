@@ -249,7 +249,9 @@ async function publishFacebookCarousel({ account, pageId, message, media, linkUr
 //   thumbOffsetMs  solo reels/videos: milisegundo del fotograma usado como miniatura.
 //   shareToFeed    solo reels: true = aparece tambien en el feed (por defecto de Meta: true).
 //   altText        solo imagenes (y elementos imagen de carruseles): texto alternativo.
-function igExtras({ collaborators, coverUrl, thumbOffsetMs, shareToFeed, altText }, kind) {
+//   aiGenerated    true = etiqueta "Informacion de IA" de Instagram (reels, imagenes y carruseles). En un
+//                  carrusel va solo en el contenedor padre: Meta da error si se envia en los hijos.
+function igExtras({ collaborators, coverUrl, thumbOffsetMs, shareToFeed, altText, aiGenerated }, kind) {
   const p = {};
   if (collaborators?.length) p.collaborators = JSON.stringify(collaborators);
   if (kind === "reel") {
@@ -258,6 +260,7 @@ function igExtras({ collaborators, coverUrl, thumbOffsetMs, shareToFeed, altText
     if (shareToFeed !== undefined) p.share_to_feed = shareToFeed ? "true" : "false";
   }
   if (kind === "image" && altText) p.alt_text = altText;
+  if (aiGenerated) p.is_ai_generated = "true";
   return p;
 }
 
@@ -345,7 +348,7 @@ async function publishInstagramCarousel({ account, igBusinessId, caption, media,
       media_type: "CAROUSEL",
       children: childIds.join(","),
       caption: caption || "",
-      ...igExtras({ collaborators: options.collaborators }, "carousel"),
+      ...igExtras({ collaborators: options.collaborators, aiGenerated: options.aiGenerated }, "carousel"),
     },
   });
   await waitUntilContainerReady(parent.id, { account, video: hasVideo });
