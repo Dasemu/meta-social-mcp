@@ -162,10 +162,12 @@ en un container padre `media_type=CAROUSEL`.
 
 ### Opciones de Instagram en `publish_post`
 
-`instagram: { collaborators, coverUrl, thumbOffsetMs, shareToFeed, altText }`:
+`instagram: { collaborators, coverUrl, thumbOffsetMs, shareToFeed, altText, aiGenerated }`:
 `collaborators` invita hasta 3 cuentas como coautoras (el post sale también en su perfil al
 aceptar), `coverUrl`/`thumbOffsetMs`/`shareToFeed` son solo para reels y `altText` para imágenes
-(en carruseles, `media[].altText`).
+(en carruseles, `media[].altText`). `aiGenerated: true` pone la etiqueta de IA de Instagram
+(`is_ai_generated`) en reels, imágenes y carruseles; en estos va solo en el contenedor padre. No se
+aplica a Facebook ni a `publish_story`.
 
 ### Subir contenido local (`upload_media` / `create_upload_url`)
 

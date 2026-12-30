@@ -117,6 +117,50 @@ test("reel con colaboradores, portada y share_to_feed va a graph.instagram.com c
   assert.ok(!create.url.includes("access_token"), "el token no va en la URL de un POST");
 });
 
+function mockInstagramPublish() {
+  process.env.META_ACCOUNTS = JSON.stringify([{ alias: "a", token: "t", igId: "22" }]);
+  let n = 0;
+  mockFetch((url) => {
+    if (url.includes("/22/media_publish")) return { id: "pub" };
+    if (url.includes("/22/media")) return { id: `c${++n}` };
+    return { status_code: "FINISHED" };
+  });
+  return () => calls.filter((c) => c.method === "POST" && c.url.endsWith("/22/media")).map((c) => c.body);
+}
+
+test("aiGenerated pone is_ai_generated en reels e imagenes, y sin el no se envia", async () => {
+  const created = mockInstagramPublish();
+  const base = { account: getAccount(), igBusinessId: "22", caption: "hola" };
+  await publishInstagramPost({ ...base, videoUrl: "https://x/v.mp4", options: { aiGenerated: true } });
+  await publishInstagramPost({ ...base, imageUrl: "https://x/i.jpg", options: { aiGenerated: true } });
+  await publishInstagramPost({ ...base, videoUrl: "https://x/v.mp4", options: { aiGenerated: false } });
+  await publishInstagramPost({ ...base, imageUrl: "https://x/i.jpg" });
+  const [reel, image, off, none] = created();
+  assert.equal(reel.is_ai_generated, "true");
+  assert.equal(image.is_ai_generated, "true");
+  assert.ok(!("is_ai_generated" in off));
+  assert.ok(!("is_ai_generated" in none));
+});
+
+test("en un carrusel is_ai_generated va solo en el contenedor padre", async () => {
+  const created = mockInstagramPublish();
+  await publishInstagramPost({
+    account: getAccount(),
+    igBusinessId: "22",
+    caption: "hola",
+    media: [
+      { url: "https://x/1.jpg", type: "image" },
+      { url: "https://x/2.mp4", type: "video" },
+    ],
+    options: { aiGenerated: true },
+  });
+  const [first, second, parent] = created();
+  assert.ok(!("is_ai_generated" in first));
+  assert.ok(!("is_ai_generated" in second));
+  assert.equal(parent.media_type, "CAROUSEL");
+  assert.equal(parent.is_ai_generated, "true");
+});
+
 test("respuesta privada manda recipient.comment_id al endpoint /messages", async () => {
   process.env.META_ACCOUNTS = JSON.stringify([{ alias: "a", token: "t", igId: "22", pageId: "10" }]);
   mockFetch(() => ({ recipient_id: "r", message_id: "m" }));
