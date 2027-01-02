@@ -22,6 +22,8 @@
 // Sin META_ACCOUNTS se mantiene el comportamiento anterior: una unica cuenta "default"
 // construida con META_ACCESS_TOKEN, META_PAGE_ID y META_IG_BUSINESS_ID.
 
+import { registerSecret } from "./redact.js";
+
 const API_HOSTS = {
   facebook: "https://graph.facebook.com",
   instagram: "https://graph.instagram.com",
@@ -46,8 +48,9 @@ function parseAccounts() {
   let list;
   try {
     list = JSON.parse(raw);
-  } catch (err) {
-    throw new Error(`META_ACCOUNTS no es JSON valido: ${err.message}`);
+  } catch {
+    // Sin el mensaje de JSON.parse: cita un trozo del texto, que puede contener tokens.
+    throw new Error("META_ACCOUNTS no es JSON valido");
   }
   if (!Array.isArray(list) || list.length === 0) {
     throw new Error("META_ACCOUNTS debe ser un array JSON con al menos una cuenta");
@@ -114,6 +117,7 @@ export function accountToken(acc) {
       `La cuenta "${acc.alias}" no tiene token: define ${acc.tokenEnv || "token"} en el entorno (.env)`
     );
   }
+  registerSecret(token);
   return token;
 }
 
