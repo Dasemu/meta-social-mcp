@@ -24,6 +24,8 @@ full tool reference and `docs/` for anything longer-form.
 - No TypeScript, no bundler: code runs directly with `node`.
 - Config is env-var only, read via `process.env` (see `.env.example` for the full list); never
   hardcode credentials.
+- Every tool result and error goes through `src/redact.js` (`text()` / `errorText()` in `src/tools.js`);
+  never return raw Graph API data another way.
 
 ## Workflow quirks
 - `get-ids` and `extend-token` are one-off setup scripts, not part of the server runtime.

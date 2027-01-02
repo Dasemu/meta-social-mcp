@@ -1,26 +1,8 @@
 import { getAccount, accountToken, apiHost } from "./accounts.js";
+import { redactText, registerSecret } from "./redact.js";
 
 function ver() {
   return process.env.META_GRAPH_VERSION || "v21.0";
-}
-
-// El campo paging.next/previous que devuelve la Graph API incluye el access_token
-// en la propia URL (para poder seguir el cursor sin credenciales aparte). Como esa
-// respuesta se reenvia tal cual al modelo, hay que quitarlo antes de devolverla.
-function stripTokenFromPaging(data) {
-  if (!data || !data.paging) return data;
-  for (const key of ["next", "previous"]) {
-    const link = data.paging[key];
-    if (typeof link !== "string") continue;
-    try {
-      const u = new URL(link);
-      u.searchParams.delete("access_token");
-      data.paging[key] = u.toString();
-    } catch {
-      // URL no parseable: la dejamos como esta
-    }
-  }
-  return data;
 }
 
 // Traduce los errores de la Graph API a un mensaje con causa y accion recomendada, para que
@@ -83,7 +65,7 @@ export class GraphApiError extends Error {
     const e = apiError || {};
     const rule = ERROR_HINTS.find((r) => r.match(e));
     const codeTxt = e.code !== undefined ? ` [${e.code}${e.error_subcode ? `/${e.error_subcode}` : ""}]` : "";
-    const base = `Graph API error (${path})${codeTxt}: ${e.error_user_msg || e.message || status}`;
+    const base = redactText(`Graph API error (${path})${codeTxt}: ${e.error_user_msg || e.message || status}`);
     super(rule ? `${base}\n${rule.kind}: ${rule.hint}` : base);
     this.name = "GraphApiError";
     this.kind = rule?.kind || "UNKNOWN";
@@ -121,6 +103,7 @@ async function resolveToken(acc) {
     const data = await res.json();
     if (res.ok && !data.error && typeof data.access_token === "string" && data.access_token) {
       token = data.access_token;
+      registerSecret(token);
     }
   } catch {
     token = base;
@@ -159,7 +142,7 @@ async function graphRequest(path, { method = "GET", params = {}, account } = {})
     if (data?.error?.code === 190 && !params.access_token) pageTokenCache.delete(acc.alias);
     throw new GraphApiError(path, data?.error, res.statusText);
   }
-  return stripTokenFromPaging(data);
+  return data;
 }
 
 // ---------- Publicacion: Facebook Page ----------
