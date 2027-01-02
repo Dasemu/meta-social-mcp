@@ -36,9 +36,10 @@ import crypto from "crypto";
 import fs from "fs";
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import { getAccount, listAccountConfigs, requirePageId, requireIgId } from "./accounts.js";
+import { redact, redactText } from "./redact.js";
 
 function text(payload) {
-  return { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }] };
+  return { content: [{ type: "text", text: JSON.stringify(redact(payload), null, 2) }] };
 }
 
 // Los errores de la Graph API llevan kind/retryable para que el cliente sepa que hacer.
@@ -47,7 +48,7 @@ function errorText(err) {
     err && err.name === "GraphApiError"
       ? `\n${JSON.stringify({ kind: err.kind, retryable: err.retryable, code: err.code, subcode: err.subcode, fbtrace_id: err.fbtraceId })}`
       : "";
-  return { content: [{ type: "text", text: `Error: ${err.message}${extra}` }], isError: true };
+  return { content: [{ type: "text", text: redactText(`Error: ${err.message}${extra}`) }], isError: true };
 }
 
 const accountSchema = z
